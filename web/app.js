@@ -48,7 +48,7 @@
   function drawFiltered() {
     var dept = deptFilter.value;
     var filtered = dept ? allAgencies.filter(function (a) { return a.department === dept; }) : allAgencies;
-    window.FOIALeaderboard.renderLeaderboard(filtered, listContainer);
+    window.FOIALeaderboard.renderLeaderboard(filtered, listContainer, openAgencyDetail);
   }
 
   function loadAgencies() {
@@ -117,4 +117,55 @@
     document.documentElement.style.setProperty("--mx", e.clientX + "px");
     document.documentElement.style.setProperty("--my", e.clientY + "px");
   }, { passive: true });
+
+  // -- agency detail modal ------------------------------------------------
+
+  var detailModal = document.getElementById("agency-detail-modal");
+  var detailBody = document.getElementById("agency-detail-body");
+  var detailClose = document.getElementById("agency-detail-close");
+
+  function openAgencyDetail(agency) {
+    window.FOIAAgencyDetail.renderAgencyDetail(agency, detailBody);
+    if (typeof detailModal.showModal === "function") {
+      detailModal.showModal();
+    } else {
+      detailModal.setAttribute("open", "");
+    }
+  }
+
+  function closeAgencyDetail() {
+    if (typeof detailModal.close === "function") detailModal.close();
+    else detailModal.removeAttribute("open");
+  }
+
+  detailClose.addEventListener("click", closeAgencyDetail);
+  // Native <dialog> already closes on Escape; this just also closes on a
+  // click outside the card (the click target is the dialog element itself
+  // when the hit is on its ::backdrop, not on any child content).
+  detailModal.addEventListener("click", function (e) {
+    if (e.target === detailModal) closeAgencyDetail();
+  });
+
+  // -- Leaderboard / My Requests tabs -------------------------------------
+
+  var tabButtons = document.querySelectorAll(".tab-btn");
+  var views = {
+    leaderboard: document.getElementById("view-leaderboard"),
+    "my-requests": document.getElementById("view-my-requests")
+  };
+  var myRequestsMounted = false;
+
+  tabButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var view = btn.getAttribute("data-view");
+      tabButtons.forEach(function (b) { b.setAttribute("aria-pressed", b === btn ? "true" : "false"); });
+      Object.keys(views).forEach(function (k) { views[k].hidden = (k !== view); });
+      // Deferred mount: My Requests fetches its own data (agencies + saved
+      // requests) only once the user actually opens that tab, not on load.
+      if (view === "my-requests" && !myRequestsMounted) {
+        myRequestsMounted = true;
+        window.FOIAMyRequests.renderMyRequests(document.getElementById("my-requests-root"));
+      }
+    });
+  });
 })();

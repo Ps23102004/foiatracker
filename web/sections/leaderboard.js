@@ -55,7 +55,10 @@
   // agencies array, so re-filtering (a fresh renderLeaderboard call) just
   // resets to the default sort -- simplest correct behavior, no separate
   // state-plumbing needed between filter and table.
-  function renderLeaderboard(agencies, container){
+  // onSelect(agency), if given, is invoked when a row's "View details"
+  // button is clicked -- optional so existing callers (and tests) that
+  // don't pass it keep working unchanged.
+  function renderLeaderboard(agencies, container, onSelect){
     var state = { column: 'response_days_avg', direction: 'asc' };
 
     function draw(){
@@ -68,7 +71,7 @@
         return '<th aria-sort="' + ariaSort + '"' + (NUMERIC_COLS[c.key] ? ' class="num"' : '') + '>' +
           '<button type="button" class="sort-btn" data-col="' + c.key + '">' + esc(c.label) + arrow + '</button>' +
         '</th>';
-      }).join('');
+      }).join('') + '<th></th>';
 
       var bodyHtml = sorted.length
         ? sorted.map(function(a){
@@ -79,9 +82,10 @@
               '<td class="num">' + fmtCell('backlog_count', a.backlog_count) + '</td>' +
               '<td class="num">' + fmtCell('total_requests', a.total_requests) + '</td>' +
               '<td>' + esc(a.source) + '</td>' +
+              '<td><button type="button" class="detail-btn" data-agency-id="' + esc(a.agency_id) + '">View</button></td>' +
             '</tr>';
           }).join('')
-        : '<tr><td colspan="' + COLUMNS.length + '">No agencies match this filter.</td></tr>';
+        : '<tr><td colspan="' + (COLUMNS.length + 1) + '">No agencies match this filter.</td></tr>';
 
       container.innerHTML = '<table class="leaderboard-table"><thead><tr>' + headHtml + '</tr></thead><tbody>' + bodyHtml + '</tbody></table>';
 
@@ -93,6 +97,16 @@
           draw();
         });
       });
+
+      if (typeof onSelect === 'function'){
+        container.querySelectorAll('.detail-btn').forEach(function(btn){
+          btn.addEventListener('click', function(){
+            var id = btn.getAttribute('data-agency-id');
+            var found = sorted.filter(function(a){ return String(a.agency_id) === id; })[0];
+            if (found) onSelect(found);
+          });
+        });
+      }
     }
 
     draw();

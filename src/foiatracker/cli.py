@@ -3,20 +3,29 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
+from foiatracker.ai import summarize_agency
+from foiatracker.ai_backend import AIBackendError
 from foiatracker.models import Agency
 from foiatracker.muckrock import FOIADataError, MuckRockSource, get_agencies
+from foiatracker.requests_store import RequestStoreError, add_request, list_requests, update_status
 
 app = typer.Typer(help="Ranks federal agencies by FOIA response speed so you pick the fastest one.")
+requests_app = typer.Typer(help="Track FOIA requests you personally file.")
+app.add_typer(requests_app, name="requests")
 console = Console()
 error_console = Console(stderr=True)
 
 SNAPSHOT_PATH = Path.home() / ".cache" / "foiatracker" / "snapshot.json"
+OLLAMA_UNAVAILABLE_MSG = (
+    "AI opinion unavailable: Ollama isn't running at localhost:11434. Start it with `ollama serve`."
+)
 
 
 def _fail(exc: Exception) -> None:
@@ -55,6 +64,30 @@ def find_matching_agencies(agencies: list[Agency], topic: str) -> list[Agency]:
             scored.append((overlap, agency))
     scored.sort(key=lambda pair: -pair[0])
     return [agency for _, agency in scored]
+
+
+def _resolve_agency(agencies: list[Agency], name_or_id: str) -> Agency:
+    """Exact agency_id match first, then the same fuzzy name/department match as `pick`."""
+    for agency in agencies:
+        if agency.agency_id == name_or_id:
+            return agency
+    matches = find_matching_agencies(agencies, name_or_id)
+    if not matches:
+        raise FOIADataError(f"No agency matched '{name_or_id}'.")
+    return matches[0]
+
+
+def _resolve_request_id(records: list, short_or_full_id: str) -> str:
+    """Exact request_id match first, else a unique prefix match (the 8-char id `requests list` shows)."""
+    for record in records:
+        if record.request_id == short_or_full_id:
+            return record.request_id
+    prefix_matches = [r.request_id for r in records if r.request_id.startswith(short_or_full_id)]
+    if not prefix_matches:
+        raise RequestStoreError(f"No request found with id '{short_or_full_id}'.")
+    if len(prefix_matches) > 1:
+        raise RequestStoreError(f"'{short_or_full_id}' matches more than one request id -- be more specific.")
+    return prefix_matches[0]
 
 
 @app.command()
@@ -144,6 +177,89 @@ def pick(topic: str = typer.Argument(..., help="Topic to match against agency na
         )
     else:
         console.print(f"1 agency matches '{topic}' — {best.name}, avg {best.response_days_avg:.0f} days.")
+
+
+@app.command()
+def opinion(agency: str = typer.Argument(..., help="Agency name or agency_id")) -> None:
+    """Print a genuine AI opinion on whether an agency is a good bet to file with."""
+    agencies = _load_snapshot()
+    try:
+        target = _resolve_agency(agencies, agency)
+    except FOIADataError as exc:
+        _fail(exc)
+        return
+    try:
+        text = summarize_agency(target)
+    except AIBackendError as exc:
+        _fail(FOIADataError(f"{OLLAMA_UNAVAILABLE_MSG} ({exc})"))
+        return
+    console.print(f"[bold]{target.name}[/bold] ({target.department})")
+    console.print(text)
+
+
+@requests_app.command("add")
+def requests_add(
+    agency: str = typer.Argument(..., help="Agency name or agency_id"),
+    topic: str = typer.Argument(..., help="What the request is about"),
+    filed_date: str = typer.Option(None, "--filed-date", help="YYYY-MM-DD, defaults to today"),
+    notes: str = typer.Option("", "--notes", help="Free-text notes"),
+) -> None:
+    """File a new personal FOIA request against a matched agency."""
+    agencies = _load_snapshot()
+    try:
+        target = _resolve_agency(agencies, agency)
+    except FOIADataError as exc:
+        _fail(exc)
+        return
+    record = add_request(target.agency_id, target.name, topic, filed_date=filed_date, notes=notes)
+    console.print(
+        f"Filed request [bold]{record.request_id[:8]}[/bold] with {target.name} "
+        f"({record.topic}) on {record.filed_date}."
+    )
+
+
+@requests_app.command("list")
+def requests_list(status: str = typer.Option(None, "--status", help="Filter by status")) -> None:
+    """List your personal FOIA requests."""
+    records = list_requests(status=status)
+    table = Table(title="My FOIA requests")
+    table.add_column("ID", style="bold")
+    table.add_column("Agency")
+    table.add_column("Topic")
+    table.add_column("Status")
+    table.add_column("Filed")
+    table.add_column("Days since filed", justify="right")
+    today = date.today()
+    for r in records:
+        try:
+            days_since = (today - date.fromisoformat(r.filed_date)).days
+        except ValueError:
+            days_since = None
+        table.add_row(
+            r.request_id[:8],
+            r.agency_name,
+            r.topic,
+            r.status,
+            r.filed_date,
+            str(days_since) if days_since is not None else "—",
+        )
+    console.print(table)
+
+
+@requests_app.command("update")
+def requests_update(
+    request_id: str = typer.Argument(..., help="Request id (or its first 8 chars)"),
+    new_status: str = typer.Argument(..., help="filed|acknowledged|in_progress|completed|denied|appealed"),
+    notes: str = typer.Option(None, "--notes", help="Replace the notes"),
+) -> None:
+    """Update a personal FOIA request's status."""
+    try:
+        full_id = _resolve_request_id(list_requests(), request_id)
+        record = update_status(full_id, new_status, notes=notes)
+    except RequestStoreError as exc:
+        _fail(exc)
+        return
+    console.print(f"Updated [bold]{record.request_id[:8]}[/bold] to [bold]{record.status}[/bold].")
 
 
 @app.command()
