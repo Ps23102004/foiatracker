@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "foiatracker"
+version = "0.1.0"
+description = "Ranks federal agencies by FOIA response speed over MuckRock data, so a filer picks the fastest-responding agency for their topic."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = [
+    "typer>=0.12",
+    "requests>=2.31",
+    "rich>=13",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+foiatracker = "foiatracker.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/foiatracker"]
+artifacts = ["src/foiatracker/fixtures/*.json"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"web" = "web"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/foiatracker/*",
+    "web/*",
+]
+
+[tool.pytest.ini_options]
+markers = ["network: hits a live external API"]
+pythonpath = ["src"]
